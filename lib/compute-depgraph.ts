@@ -96,20 +96,36 @@ function removeBuildDir(buildDir: string): void {
   }
 }
 
+// Swift echoes dependency URLs verbatim, including any user:token@ part.
+export function redactUrlCredentials(output: string): string {
+  return output.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@');
+}
+
 // Keep the end of swift's output: that is where SwiftPM prints the error.
+// Start the excerpt at a line boundary where there is one.
 function swiftOutputForMessage(output: string): string {
   const trimmed = output.trim();
   if (trimmed.length <= MAX_SWIFT_OUTPUT_IN_MESSAGE) {
     return trimmed;
   }
-  return `...${trimmed.slice(-MAX_SWIFT_OUTPUT_IN_MESSAGE)}`;
+  const tail = trimmed.slice(-MAX_SWIFT_OUTPUT_IN_MESSAGE);
+  const newline = tail.indexOf('\n');
+  return `...${newline >= 0 ? tail.slice(newline + 1) : tail}`;
+}
+
+export interface ComputeDepGraphOptions {
+  // Remove the .build folder this run created, and put swift's output in the
+  // error message. Off by default; the CLI sets it from a feature flag.
+  buildCleanupEnabled?: boolean;
 }
 
 export async function computeDepGraph(
   root: string,
   targetFile: string,
   additionalArgs?: string[],
+  options: ComputeDepGraphOptions = {},
 ): Promise<DepGraph> {
+  const { buildCleanupEnabled = false } = options;
   const args = ['package'];
 
   if (additionalArgs) {
@@ -130,19 +146,27 @@ export async function computeDepGraph(
   // leave everything alone when the user chose their own scratch path.
   const buildDir = path.resolve(root, path.dirname(targetFile), '.build');
   const cleanUpBuildDir =
-    !hasUserScratchPath(additionalArgs) && !pathExists(buildDir);
+    buildCleanupEnabled &&
+    !hasUserScratchPath(additionalArgs) &&
+    !pathExists(buildDir);
 
   try {
-    const result = await execute('swift', args, { cwd: root });
+    const result = await execute('swift', args, {
+      cwd: root,
+      ...(buildCleanupEnabled && { rejectWithAllOutput: true }),
+    });
     const depTree: DepTreeNode = JSON.parse(result);
     return convertToGraph(depTree);
   } catch (err) {
+    if (buildCleanupEnabled && typeof err === 'string' && err.trim()) {
+      const output = redactUrlCredentials(err);
+      throw new SwiftError(
+        `Unable to generate dependency tree: ${swiftOutputForMessage(output)}`,
+        output,
+      );
+    }
     const errAsString = err as string;
-    const message =
-      typeof err === 'string' && err.trim()
-        ? `Unable to generate dependency tree: ${swiftOutputForMessage(err)}`
-        : 'Unable to generate dependency tree';
-    throw new SwiftError(message, errAsString);
+    throw new SwiftError('Unable to generate dependency tree', errAsString);
   } finally {
     if (cleanUpBuildDir) {
       removeBuildDir(buildDir);

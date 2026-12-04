@@ -28,14 +28,20 @@ describe('child process environment', () => {
 });
 
 describe('failing child process', () => {
-  it('rejects with stderr even when stdout is not empty', async () => {
-    const script =
-      "process.stdout.write('partial output\\n');" +
-      "process.stderr.write('error: No space left on device\\n');" +
-      'process.exit(1);';
+  const script =
+    "process.stdout.write('partial output\\n');" +
+    "process.stderr.write('error: No space left on device\\n');" +
+    'process.exit(1);';
 
+  it('rejects with stdout only by default', async () => {
     await expect(execute('node', ['-e', script])).rejects.toBe(
-      'partial output\n\nerror: No space left on device\n',
+      'partial output\n',
     );
+  });
+
+  it('rejects with stdout and stderr when asked to', async () => {
+    await expect(
+      execute('node', ['-e', script], { rejectWithAllOutput: true }),
+    ).rejects.toBe('partial output\nerror: No space left on device');
   });
 });

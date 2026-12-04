@@ -6,6 +6,8 @@ interface Options {
   debug?: boolean;
   file?: string;
   args?: string[];
+  // Set by the CLI from the cliSwiftBuildCleanup feature flag.
+  cliSwiftBuildCleanupEnabled?: boolean;
 }
 
 // we assume that swift considers folders as packages instead of manifest files
@@ -39,7 +41,9 @@ export async function inspect(
       'The "swift" command is not available on your system. To scan your dependencies in the CLI, you must ensure you have first installed the relevant package manager.',
     );
   }
-  const depGraph = await computeDepGraph(root, targetFile, options?.args);
+  const depGraph = await computeDepGraph(root, targetFile, options?.args, {
+    buildCleanupEnabled: options?.cliSwiftBuildCleanupEnabled === true,
+  });
   if (!depGraph) {
     throw new Error('Failed to scan this Swift PM project.');
   }

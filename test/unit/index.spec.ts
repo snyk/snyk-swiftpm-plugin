@@ -27,6 +27,28 @@ describe('inspect', () => {
     expect(result).toMatchSnapshot();
   });
 
+  it.each([
+    [{}, false],
+    [{ cliSwiftBuildCleanupEnabled: false }, false],
+    [{ cliSwiftBuildCleanupEnabled: true }, true],
+  ])(
+    'passes cliSwiftBuildCleanupEnabled %j to computeDepGraph',
+    async (options, buildCleanupEnabled) => {
+      jest.mocked(lookpath).mockResolvedValue('swifty');
+      const mockedComputeDepGraph = jest.mocked(computeDepGraph);
+      mockedComputeDepGraph.mockResolvedValueOnce(depGraph);
+
+      await inspect(`${__dirname}/../fixtures/`, 'Package.swift', options);
+
+      expect(mockedComputeDepGraph).toHaveBeenLastCalledWith(
+        expect.any(String),
+        'Package.swift',
+        undefined,
+        { buildCleanupEnabled },
+      );
+    },
+  );
+
   it('should reject invalid manifest', async () => {
     const mockedLookpath = jest.mocked(lookpath);
     const mockedComputeDepGraph = jest.mocked(computeDepGraph);

@@ -169,6 +169,8 @@ describe('compute-depgraph', () => {
   });
 });
 
+const ON = { buildCleanupEnabled: true };
+
 describe('.build folder cleanup', () => {
   const root = path.join(__dirname, '../fixtures');
   const targetFile = 'Package.swift';
@@ -185,81 +187,132 @@ describe('.build folder cleanup', () => {
     mockedFs.lstatSync.mockReset();
   });
 
-  it('removes a .build folder created by the run', async () => {
-    buildDirDoesNotExistBeforeRun();
+  describe('with the flag off (default)', () => {
+    it.each([[undefined], [{}], [{ buildCleanupEnabled: false }]])(
+      'leaves a .build folder created by the run in place (options %j)',
+      async (options) => {
+        buildDirDoesNotExistBeforeRun();
 
-    await computeDepGraph(root, targetFile);
+        await computeDepGraph(root, targetFile, undefined, options);
 
-    expect(mockedFs.lstatSync).toHaveBeenCalledWith(buildDir);
-    expect(mockedFs.rmSync).toHaveBeenCalledWith(buildDir, {
-      recursive: true,
-      force: true,
-    });
-  });
-
-  it('removes the .build folder next to a nested Package.swift', async () => {
-    buildDirDoesNotExistBeforeRun();
-
-    await computeDepGraph(root, path.join('sub', 'pkg', 'Package.swift'));
-
-    expect(mockedFs.rmSync).toHaveBeenCalledWith(
-      path.join(root, 'sub', 'pkg', '.build'),
-      { recursive: true, force: true },
+        expect(mockedFs.rmSync).not.toHaveBeenCalled();
+        expect(mockedExecute).toHaveBeenCalledWith('swift', expect.any(Array), {
+          cwd: root,
+        });
+      },
     );
-  });
 
-  it('keeps a .build folder that existed before the run', async () => {
-    mockedFs.lstatSync.mockReturnValue({} as fs.Stats);
-
-    await computeDepGraph(root, targetFile);
-
-    expect(mockedFs.lstatSync).toHaveBeenCalledWith(buildDir);
-    expect(mockedFs.rmSync).not.toHaveBeenCalled();
-  });
-
-  it('removes the .build folder when swift fails', async () => {
-    buildDirDoesNotExistBeforeRun();
-    mockedExecute.mockRejectedValueOnce('error: something went wrong');
-
-    await expect(computeDepGraph(root, targetFile)).rejects.toThrow(SwiftError);
-
-    expect(mockedFs.rmSync).toHaveBeenCalledWith(buildDir, {
-      recursive: true,
-      force: true,
-    });
-  });
-
-  it.each([
-    [['--scratch-path', '/tmp/scratch']],
-    [['--scratch-path=/tmp/scratch']],
-    [['--build-path', '/tmp/scratch']],
-    [['--build-path=/tmp/scratch']],
-  ])(
-    'leaves everything alone when the user passes %j',
-    async (additionalArgs) => {
+    it('leaves the .build folder in place when swift fails', async () => {
       buildDirDoesNotExistBeforeRun();
+      mockedExecute.mockRejectedValueOnce('error: something went wrong');
 
-      await computeDepGraph(root, targetFile, additionalArgs);
+      await expect(computeDepGraph(root, targetFile)).rejects.toThrow(
+        SwiftError,
+      );
 
       expect(mockedFs.rmSync).not.toHaveBeenCalled();
-    },
-  );
+    });
+  });
+
+  describe('with the flag on', () => {
+    it('removes a .build folder created by the run', async () => {
+      buildDirDoesNotExistBeforeRun();
+
+      await computeDepGraph(root, targetFile, undefined, ON);
+
+      expect(mockedFs.lstatSync).toHaveBeenCalledWith(buildDir);
+      expect(mockedFs.rmSync).toHaveBeenCalledWith(buildDir, {
+        recursive: true,
+        force: true,
+      });
+    });
+
+    it('removes the .build folder next to a nested Package.swift', async () => {
+      buildDirDoesNotExistBeforeRun();
+
+      await computeDepGraph(
+        root,
+        path.join('sub', 'pkg', 'Package.swift'),
+        undefined,
+        ON,
+      );
+
+      expect(mockedFs.rmSync).toHaveBeenCalledWith(
+        path.join(root, 'sub', 'pkg', '.build'),
+        { recursive: true, force: true },
+      );
+    });
+
+    it('keeps a .build folder that existed before the run', async () => {
+      mockedFs.lstatSync.mockReturnValue({} as fs.Stats);
+
+      await computeDepGraph(root, targetFile, undefined, ON);
+
+      expect(mockedFs.lstatSync).toHaveBeenCalledWith(buildDir);
+      expect(mockedFs.rmSync).not.toHaveBeenCalled();
+    });
+
+    it('removes the .build folder when swift fails', async () => {
+      buildDirDoesNotExistBeforeRun();
+      mockedExecute.mockRejectedValueOnce('error: something went wrong');
+
+      await expect(
+        computeDepGraph(root, targetFile, undefined, ON),
+      ).rejects.toThrow(SwiftError);
+
+      expect(mockedFs.rmSync).toHaveBeenCalledWith(buildDir, {
+        recursive: true,
+        force: true,
+      });
+    });
+
+    it.each([
+      [['--scratch-path', '/tmp/scratch']],
+      [['--scratch-path=/tmp/scratch']],
+      [['--build-path', '/tmp/scratch']],
+      [['--build-path=/tmp/scratch']],
+    ])(
+      'leaves everything alone when the user passes %j',
+      async (additionalArgs) => {
+        buildDirDoesNotExistBeforeRun();
+
+        await computeDepGraph(root, targetFile, additionalArgs, ON);
+
+        expect(mockedFs.rmSync).not.toHaveBeenCalled();
+      },
+    );
+  });
 });
 
 describe('swift error output', () => {
   const root = path.join(__dirname, '../fixtures');
+  const swiftOutput =
+    'Fetching https://github.com/apple/swift-nio.git\n' +
+    'error: No space left on device\n';
 
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
-  it("includes swift's output in the error message", async () => {
-    mockedExecute.mockRejectedValueOnce(
-      'Fetching https://github.com/apple/swift-nio.git\n' +
-        'error: No space left on device\n',
-    );
+  it('keeps the generic message with the flag off (default)', async () => {
+    mockedExecute.mockRejectedValueOnce(swiftOutput);
 
     const err = await computeDepGraph(root, 'Package.swift').catch((e) => e);
+
+    expect(err).toBeInstanceOf(SwiftError);
+    expect(err.message).toBe('Unable to generate dependency tree');
+    expect(err.stack).toBe(swiftOutput);
+  });
+
+  it("includes swift's output in the error message with the flag on", async () => {
+    mockedExecute.mockRejectedValueOnce(swiftOutput);
+
+    const err = await computeDepGraph(
+      root,
+      'Package.swift',
+      undefined,
+      ON,
+    ).catch((e) => e);
 
     expect(err).toBeInstanceOf(SwiftError);
     expect(err.message).toBe(
@@ -267,18 +320,47 @@ describe('swift error output', () => {
         'Fetching https://github.com/apple/swift-nio.git\n' +
         'error: No space left on device',
     );
+    expect(mockedExecute).toHaveBeenCalledWith('swift', expect.any(Array), {
+      cwd: root,
+      rejectWithAllOutput: true,
+    });
   });
 
-  it('keeps only the end of long swift output', async () => {
-    const output = 'x'.repeat(5000) + 'error: No space left on device';
+  it('redacts credentials in dependency URLs with the flag on', async () => {
+    mockedExecute.mockRejectedValueOnce(
+      'error: Failed to clone repository ' +
+        'https://someuser:s3cr3t-token@github.com/org/private.git',
+    );
+
+    const err = await computeDepGraph(
+      root,
+      'Package.swift',
+      undefined,
+      ON,
+    ).catch((e) => e);
+
+    expect(err.message).toBe(
+      'Unable to generate dependency tree: error: Failed to clone repository ' +
+        'https://***@github.com/org/private.git',
+    );
+    expect(err.message).not.toContain('s3cr3t-token');
+    expect(err.stack).not.toContain('s3cr3t-token');
+  });
+
+  it('keeps only the end of long swift output, from a line start', async () => {
+    const output = 'x'.repeat(5000) + '\nerror: No space left on device';
     mockedExecute.mockRejectedValueOnce(output);
 
-    const err = await computeDepGraph(root, 'Package.swift').catch((e) => e);
+    const err = await computeDepGraph(
+      root,
+      'Package.swift',
+      undefined,
+      ON,
+    ).catch((e) => e);
 
-    expect(err.message).toMatch(
-      /^Unable to generate dependency tree: \.\.\.x+error: No space left on device$/,
+    expect(err.message).toBe(
+      'Unable to generate dependency tree: ...error: No space left on device',
     );
-    expect(err.message.length).toBeLessThan(1100);
     expect(err.stack).toBe(output);
   });
 });
