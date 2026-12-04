@@ -93,7 +93,8 @@ function makeScratchDir(): string | undefined {
 
 function removeScratchDir(scratchDir: string): void {
   try {
-    fs.rmSync(scratchDir, { recursive: true, force: true });
+    // Retries help on Windows, where antivirus can briefly hold files.
+    fs.rmSync(scratchDir, { recursive: true, force: true, maxRetries: 3 });
   } catch {
     // Best effort: a failed cleanup must not fail or mask the scan result.
   }
@@ -119,7 +120,7 @@ function swiftOutputForMessage(output: string): string {
 }
 
 export interface ComputeDepGraphOptions {
-  // Resolve into a temporary --scratch-path that is removed afterwards, and
+  // Resolve into a temporary build path that is removed afterwards, and
   // put swift's output in the error message. On by default.
   buildCleanupEnabled?: boolean;
 }
@@ -145,7 +146,9 @@ export async function computeDepGraph(
       ? makeScratchDir()
       : undefined;
   if (scratchDir) {
-    args.push('--scratch-path', scratchDir);
+    // --build-path, not --scratch-path: the latter only exists from
+    // SwiftPM 5.7, while --build-path is accepted by every version.
+    args.push('--build-path', scratchDir);
   }
   args.push('show-dependencies', '--format', 'json');
 

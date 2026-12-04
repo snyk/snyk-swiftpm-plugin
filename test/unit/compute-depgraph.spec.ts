@@ -205,7 +205,7 @@ describe('temporary scratch path', () => {
           'package',
           '--package-path',
           '.',
-          '--scratch-path',
+          '--build-path',
           scratchDir,
           'show-dependencies',
           '--format',
@@ -215,6 +215,7 @@ describe('temporary scratch path', () => {
         expect(mockedFs.rmSync).toHaveBeenCalledWith(scratchDir, {
           recursive: true,
           force: true,
+          maxRetries: 3,
         });
       },
     );
@@ -242,6 +243,7 @@ describe('temporary scratch path', () => {
       expect(mockedFs.rmSync).toHaveBeenCalledWith(scratchDir, {
         recursive: true,
         force: true,
+        maxRetries: 3,
       });
     });
 
@@ -252,7 +254,7 @@ describe('temporary scratch path', () => {
 
       await computeDepGraph(root, targetFile, undefined, ON);
 
-      expect(swiftArgs()).not.toContain('--scratch-path');
+      expect(swiftArgs()).not.toContain('--build-path');
       expect(mockedFs.rmSync).not.toHaveBeenCalled();
     });
 
