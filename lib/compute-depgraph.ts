@@ -115,7 +115,7 @@ function swiftOutputForMessage(output: string): string {
 
 export interface ComputeDepGraphOptions {
   // Remove the .build folder this run created, and put swift's output in the
-  // error message. Off by default; the CLI sets it from a feature flag.
+  // error message. Off by default.
   buildCleanupEnabled?: boolean;
 }
 

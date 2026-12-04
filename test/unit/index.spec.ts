@@ -29,10 +29,10 @@ describe('inspect', () => {
 
   it.each([
     [{}, false],
-    [{ cliSwiftBuildCleanupEnabled: false }, false],
-    [{ cliSwiftBuildCleanupEnabled: true }, true],
+    [{ swiftCleanupBuildDir: false }, false],
+    [{ swiftCleanupBuildDir: true }, true],
   ])(
-    'passes cliSwiftBuildCleanupEnabled %j to computeDepGraph',
+    'passes swiftCleanupBuildDir %j to computeDepGraph',
     async (options, buildCleanupEnabled) => {
       jest.mocked(lookpath).mockResolvedValue('swifty');
       const mockedComputeDepGraph = jest.mocked(computeDepGraph);
