@@ -10,6 +10,7 @@ import {
 } from '../fixtures/dependencies';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
 import { SwiftError } from '../../lib/errors';
 
 jest.setTimeout(100000);
@@ -172,65 +173,53 @@ describe('compute-depgraph', () => {
 const ON = { buildCleanupEnabled: true };
 const OFF = { buildCleanupEnabled: false };
 
-describe('.build folder cleanup', () => {
+describe('temporary scratch path', () => {
   const root = path.join(__dirname, '../fixtures');
   const targetFile = 'Package.swift';
-  const buildDir = path.join(root, '.build');
+  const scratchDir = path.join(os.tmpdir(), 'snyk-swiftpm-abc123');
 
-  function buildDirDoesNotExistBeforeRun() {
-    mockedFs.lstatSync.mockImplementation(() => {
-      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-    });
+  function swiftArgs(): string[] {
+    return mockedExecute.mock.calls[0][1];
   }
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockedFs.lstatSync.mockReset();
+    mockedFs.mkdtempSync.mockReset();
+    mockedFs.mkdtempSync.mockReturnValue(scratchDir);
   });
 
-  describe('opted out (buildCleanupEnabled: false)', () => {
-    it('leaves a .build folder created by the run in place', async () => {
-      buildDirDoesNotExistBeforeRun();
-
-      await computeDepGraph(root, targetFile, undefined, OFF);
-
-      expect(mockedFs.rmSync).not.toHaveBeenCalled();
-      expect(mockedExecute).toHaveBeenCalledWith('swift', expect.any(Array), {
-        cwd: root,
-      });
-    });
-
-    it('leaves the .build folder in place when swift fails', async () => {
-      buildDirDoesNotExistBeforeRun();
-      mockedExecute.mockRejectedValueOnce('error: something went wrong');
-
-      await expect(
-        computeDepGraph(root, targetFile, undefined, OFF),
-      ).rejects.toThrow(SwiftError);
-
-      expect(mockedFs.rmSync).not.toHaveBeenCalled();
-    });
+  afterAll(() => {
+    mockedFs.mkdtempSync.mockReset();
   });
 
   describe('enabled (the default)', () => {
     it.each([[undefined], [{}], [ON]])(
-      'removes a .build folder created by the run (options %j)',
+      'resolves into a temporary scratch path and removes it (options %j)',
       async (options) => {
-        buildDirDoesNotExistBeforeRun();
-
         await computeDepGraph(root, targetFile, undefined, options);
 
-        expect(mockedFs.lstatSync).toHaveBeenCalledWith(buildDir);
-        expect(mockedFs.rmSync).toHaveBeenCalledWith(buildDir, {
+        expect(mockedFs.mkdtempSync).toHaveBeenCalledWith(
+          path.join(os.tmpdir(), 'snyk-swiftpm-'),
+        );
+        expect(swiftArgs()).toEqual([
+          'package',
+          '--package-path',
+          '.',
+          '--scratch-path',
+          scratchDir,
+          'show-dependencies',
+          '--format',
+          'json',
+        ]);
+        expect(mockedFs.rmSync).toHaveBeenCalledTimes(1);
+        expect(mockedFs.rmSync).toHaveBeenCalledWith(scratchDir, {
           recursive: true,
           force: true,
         });
       },
     );
 
-    it('removes the .build folder next to a nested Package.swift', async () => {
-      buildDirDoesNotExistBeforeRun();
-
+    it('never removes anything in the package folder', async () => {
       await computeDepGraph(
         root,
         path.join('sub', 'pkg', 'Package.swift'),
@@ -238,33 +227,33 @@ describe('.build folder cleanup', () => {
         ON,
       );
 
-      expect(mockedFs.rmSync).toHaveBeenCalledWith(
-        path.join(root, 'sub', 'pkg', '.build'),
-        { recursive: true, force: true },
-      );
+      for (const [removed] of mockedFs.rmSync.mock.calls) {
+        expect(String(removed).startsWith(root)).toBe(false);
+      }
     });
 
-    it('keeps a .build folder that existed before the run', async () => {
-      mockedFs.lstatSync.mockReturnValue({} as fs.Stats);
-
-      await computeDepGraph(root, targetFile, undefined, ON);
-
-      expect(mockedFs.lstatSync).toHaveBeenCalledWith(buildDir);
-      expect(mockedFs.rmSync).not.toHaveBeenCalled();
-    });
-
-    it('removes the .build folder when swift fails', async () => {
-      buildDirDoesNotExistBeforeRun();
+    it('removes the scratch path when swift fails', async () => {
       mockedExecute.mockRejectedValueOnce('error: something went wrong');
 
       await expect(
         computeDepGraph(root, targetFile, undefined, ON),
       ).rejects.toThrow(SwiftError);
 
-      expect(mockedFs.rmSync).toHaveBeenCalledWith(buildDir, {
+      expect(mockedFs.rmSync).toHaveBeenCalledWith(scratchDir, {
         recursive: true,
         force: true,
       });
+    });
+
+    it('runs swift as before if the scratch path cannot be created', async () => {
+      mockedFs.mkdtempSync.mockImplementation(() => {
+        throw new Error('ENOSPC');
+      });
+
+      await computeDepGraph(root, targetFile, undefined, ON);
+
+      expect(swiftArgs()).not.toContain('--scratch-path');
+      expect(mockedFs.rmSync).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -273,15 +262,54 @@ describe('.build folder cleanup', () => {
       [['--build-path', '/tmp/scratch']],
       [['--build-path=/tmp/scratch']],
     ])(
-      'leaves everything alone when the user passes %j',
+      'uses the scratch path the user passes in %j',
       async (additionalArgs) => {
-        buildDirDoesNotExistBeforeRun();
-
         await computeDepGraph(root, targetFile, additionalArgs, ON);
 
+        expect(mockedFs.mkdtempSync).not.toHaveBeenCalled();
+        expect(swiftArgs()).toEqual([
+          'package',
+          ...additionalArgs,
+          '--package-path',
+          '.',
+          'show-dependencies',
+          '--format',
+          'json',
+        ]);
         expect(mockedFs.rmSync).not.toHaveBeenCalled();
       },
     );
+  });
+
+  describe('opted out (buildCleanupEnabled: false)', () => {
+    it('runs swift exactly as before', async () => {
+      await computeDepGraph(root, targetFile, undefined, OFF);
+
+      expect(mockedFs.mkdtempSync).not.toHaveBeenCalled();
+      expect(mockedExecute).toHaveBeenCalledWith(
+        'swift',
+        [
+          'package',
+          '--package-path',
+          '.',
+          'show-dependencies',
+          '--format',
+          'json',
+        ],
+        { cwd: root },
+      );
+      expect(mockedFs.rmSync).not.toHaveBeenCalled();
+    });
+
+    it('removes nothing when swift fails', async () => {
+      mockedExecute.mockRejectedValueOnce('error: something went wrong');
+
+      await expect(
+        computeDepGraph(root, targetFile, undefined, OFF),
+      ).rejects.toThrow(SwiftError);
+
+      expect(mockedFs.rmSync).not.toHaveBeenCalled();
+    });
   });
 });
 

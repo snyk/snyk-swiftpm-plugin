@@ -2,6 +2,7 @@ import { DepGraph, DepGraphBuilder } from '@snyk/dep-graph';
 import { execute } from './subprocess';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
 import { SwiftError } from './errors';
 
 // Flags with which the user chooses where SwiftPM writes its build state.
@@ -79,18 +80,20 @@ function hasUserScratchPath(additionalArgs?: string[]): boolean {
   );
 }
 
-function pathExists(p: string): boolean {
+// A fresh directory for SwiftPM's build state (git mirrors, checkouts,
+// binary artifacts), so nothing is written to .build in the package folder.
+// Returns undefined if it cannot be created; swift then runs as before.
+function makeScratchDir(): string | undefined {
   try {
-    fs.lstatSync(p);
-    return true;
+    return fs.mkdtempSync(path.join(os.tmpdir(), 'snyk-swiftpm-'));
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-function removeBuildDir(buildDir: string): void {
+function removeScratchDir(scratchDir: string): void {
   try {
-    fs.rmSync(buildDir, { recursive: true, force: true });
+    fs.rmSync(scratchDir, { recursive: true, force: true });
   } catch {
     // Best effort: a failed cleanup must not fail or mask the scan result.
   }
@@ -116,8 +119,8 @@ function swiftOutputForMessage(output: string): string {
 }
 
 export interface ComputeDepGraphOptions {
-  // Remove the .build folder this run created, and put swift's output in the
-  // error message. On by default.
+  // Resolve into a temporary --scratch-path that is removed afterwards, and
+  // put swift's output in the error message. On by default.
   buildCleanupEnabled?: boolean;
 }
 
@@ -133,24 +136,18 @@ export async function computeDepGraph(
   if (additionalArgs) {
     args.push(...additionalArgs);
   }
-  args.push(
-    ...[
-      '--package-path',
-      path.dirname(targetFile),
-      'show-dependencies',
-      '--format',
-      'json',
-    ],
-  );
+  args.push('--package-path', path.dirname(targetFile));
 
-  // SwiftPM writes .build (git mirrors, checkouts, binary artifacts) into the
-  // package directory. Remove it afterwards only if this run created it, and
-  // leave everything alone when the user chose their own scratch path.
-  const buildDir = path.resolve(root, path.dirname(targetFile), '.build');
-  const cleanUpBuildDir =
-    buildCleanupEnabled &&
-    !hasUserScratchPath(additionalArgs) &&
-    !pathExists(buildDir);
+  // Without a scratch path SwiftPM writes .build into the package folder.
+  // Point it at a temporary directory instead, unless the user chose their own.
+  const scratchDir =
+    buildCleanupEnabled && !hasUserScratchPath(additionalArgs)
+      ? makeScratchDir()
+      : undefined;
+  if (scratchDir) {
+    args.push('--scratch-path', scratchDir);
+  }
+  args.push('show-dependencies', '--format', 'json');
 
   try {
     const result = await execute('swift', args, {
@@ -170,8 +167,8 @@ export async function computeDepGraph(
     const errAsString = err as string;
     throw new SwiftError('Unable to generate dependency tree', errAsString);
   } finally {
-    if (cleanUpBuildDir) {
-      removeBuildDir(buildDir);
+    if (scratchDir) {
+      removeScratchDir(scratchDir);
     }
   }
 }
