@@ -28,9 +28,12 @@ describe('inspect', () => {
   });
 
   it.each([
-    [{}, false],
-    [{ swiftCleanupBuildDir: false }, false],
+    [{}, true],
+    [{ swiftCleanupBuildDir: undefined }, true],
     [{ swiftCleanupBuildDir: true }, true],
+    [{ swiftCleanupBuildDir: 'true' }, true],
+    [{ swiftCleanupBuildDir: false }, false],
+    [{ swiftCleanupBuildDir: 'false' }, false],
   ])(
     'passes swiftCleanupBuildDir %j to computeDepGraph',
     async (options, buildCleanupEnabled) => {

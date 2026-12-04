@@ -150,7 +150,7 @@ describe('compute-depgraph', () => {
         '--format',
         'json',
       ],
-      { cwd: expect.any(String) },
+      { cwd: expect.any(String), rejectWithAllOutput: true },
     );
   });
 
@@ -170,6 +170,7 @@ describe('compute-depgraph', () => {
 });
 
 const ON = { buildCleanupEnabled: true };
+const OFF = { buildCleanupEnabled: false };
 
 describe('.build folder cleanup', () => {
   const root = path.join(__dirname, '../fixtures');
@@ -187,45 +188,45 @@ describe('.build folder cleanup', () => {
     mockedFs.lstatSync.mockReset();
   });
 
-  describe('with the flag off (default)', () => {
-    it.each([[undefined], [{}], [{ buildCleanupEnabled: false }]])(
-      'leaves a .build folder created by the run in place (options %j)',
-      async (options) => {
-        buildDirDoesNotExistBeforeRun();
+  describe('opted out (buildCleanupEnabled: false)', () => {
+    it('leaves a .build folder created by the run in place', async () => {
+      buildDirDoesNotExistBeforeRun();
 
-        await computeDepGraph(root, targetFile, undefined, options);
+      await computeDepGraph(root, targetFile, undefined, OFF);
 
-        expect(mockedFs.rmSync).not.toHaveBeenCalled();
-        expect(mockedExecute).toHaveBeenCalledWith('swift', expect.any(Array), {
-          cwd: root,
-        });
-      },
-    );
+      expect(mockedFs.rmSync).not.toHaveBeenCalled();
+      expect(mockedExecute).toHaveBeenCalledWith('swift', expect.any(Array), {
+        cwd: root,
+      });
+    });
 
     it('leaves the .build folder in place when swift fails', async () => {
       buildDirDoesNotExistBeforeRun();
       mockedExecute.mockRejectedValueOnce('error: something went wrong');
 
-      await expect(computeDepGraph(root, targetFile)).rejects.toThrow(
-        SwiftError,
-      );
+      await expect(
+        computeDepGraph(root, targetFile, undefined, OFF),
+      ).rejects.toThrow(SwiftError);
 
       expect(mockedFs.rmSync).not.toHaveBeenCalled();
     });
   });
 
-  describe('with the flag on', () => {
-    it('removes a .build folder created by the run', async () => {
-      buildDirDoesNotExistBeforeRun();
+  describe('enabled (the default)', () => {
+    it.each([[undefined], [{}], [ON]])(
+      'removes a .build folder created by the run (options %j)',
+      async (options) => {
+        buildDirDoesNotExistBeforeRun();
 
-      await computeDepGraph(root, targetFile, undefined, ON);
+        await computeDepGraph(root, targetFile, undefined, options);
 
-      expect(mockedFs.lstatSync).toHaveBeenCalledWith(buildDir);
-      expect(mockedFs.rmSync).toHaveBeenCalledWith(buildDir, {
-        recursive: true,
-        force: true,
-      });
-    });
+        expect(mockedFs.lstatSync).toHaveBeenCalledWith(buildDir);
+        expect(mockedFs.rmSync).toHaveBeenCalledWith(buildDir, {
+          recursive: true,
+          force: true,
+        });
+      },
+    );
 
     it('removes the .build folder next to a nested Package.swift', async () => {
       buildDirDoesNotExistBeforeRun();
@@ -294,25 +295,25 @@ describe('swift error output', () => {
     jest.clearAllMocks();
   });
 
-  it('keeps the generic message with the flag off (default)', async () => {
-    mockedExecute.mockRejectedValueOnce(swiftOutput);
-
-    const err = await computeDepGraph(root, 'Package.swift').catch((e) => e);
-
-    expect(err).toBeInstanceOf(SwiftError);
-    expect(err.message).toBe('Unable to generate dependency tree');
-    expect(err.stack).toBe(swiftOutput);
-  });
-
-  it("includes swift's output in the error message with the flag on", async () => {
+  it('keeps the generic message when opted out', async () => {
     mockedExecute.mockRejectedValueOnce(swiftOutput);
 
     const err = await computeDepGraph(
       root,
       'Package.swift',
       undefined,
-      ON,
+      OFF,
     ).catch((e) => e);
+
+    expect(err).toBeInstanceOf(SwiftError);
+    expect(err.message).toBe('Unable to generate dependency tree');
+    expect(err.stack).toBe(swiftOutput);
+  });
+
+  it("includes swift's output in the error message by default", async () => {
+    mockedExecute.mockRejectedValueOnce(swiftOutput);
+
+    const err = await computeDepGraph(root, 'Package.swift').catch((e) => e);
 
     expect(err).toBeInstanceOf(SwiftError);
     expect(err.message).toBe(
@@ -326,7 +327,7 @@ describe('swift error output', () => {
     });
   });
 
-  it('redacts credentials in dependency URLs with the flag on', async () => {
+  it('redacts credentials in dependency URLs', async () => {
     mockedExecute.mockRejectedValueOnce(
       'error: Failed to clone repository ' +
         'https://someuser:s3cr3t-token@github.com/org/private.git',
@@ -345,6 +346,39 @@ describe('swift error output', () => {
     );
     expect(err.message).not.toContain('s3cr3t-token');
     expect(err.stack).not.toContain('s3cr3t-token');
+  });
+
+  it('redacts a password containing an unencoded @ in full', async () => {
+    mockedExecute.mockRejectedValueOnce(
+      'error: Failed to clone repository ' +
+        'https://someuser:p@ss@word@github.com/org/private.git\n' +
+        "fatal: could not read from 'ssh://git:tok@en@host.example/repo'",
+    );
+
+    const err = await computeDepGraph(root, 'Package.swift').catch((e) => e);
+
+    expect(err.message).toBe(
+      'Unable to generate dependency tree: error: Failed to clone repository ' +
+        'https://***@github.com/org/private.git\n' +
+        "fatal: could not read from 'ssh://***@host.example/repo'",
+    );
+    for (const secret of ['p@ss', 'ss@word', 'word@', 'tok@en']) {
+      expect(err.message).not.toContain(secret);
+      expect(err.stack).not.toContain(secret);
+    }
+  });
+
+  it('leaves URLs without credentials alone', async () => {
+    mockedExecute.mockRejectedValueOnce(
+      'error: Failed to clone https://github.com/org/repo.git (user@example.com)',
+    );
+
+    const err = await computeDepGraph(root, 'Package.swift').catch((e) => e);
+
+    expect(err.message).toBe(
+      'Unable to generate dependency tree: ' +
+        'error: Failed to clone https://github.com/org/repo.git (user@example.com)',
+    );
   });
 
   it('keeps only the end of long swift output, from a line start', async () => {

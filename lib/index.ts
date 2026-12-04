@@ -6,8 +6,9 @@ interface Options {
   debug?: boolean;
   file?: string;
   args?: string[];
-  // Opt-in, default false. The CLI maps --swift-cleanup-build-dir to it.
-  swiftCleanupBuildDir?: boolean;
+  // On unless exactly false (or the string "false", as the CLI passes
+  // --swift-cleanup-build-dir=false). The CLI maps that argument to it.
+  swiftCleanupBuildDir?: boolean | string;
 }
 
 // we assume that swift considers folders as packages instead of manifest files
@@ -42,7 +43,10 @@ export async function inspect(
     );
   }
   const depGraph = await computeDepGraph(root, targetFile, options?.args, {
-    buildCleanupEnabled: options?.swiftCleanupBuildDir === true,
+    buildCleanupEnabled: !(
+      options?.swiftCleanupBuildDir === false ||
+      options?.swiftCleanupBuildDir === 'false'
+    ),
   });
   if (!depGraph) {
     throw new Error('Failed to scan this Swift PM project.');

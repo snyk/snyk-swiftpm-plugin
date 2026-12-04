@@ -97,8 +97,10 @@ function removeBuildDir(buildDir: string): void {
 }
 
 // Swift echoes dependency URLs verbatim, including any user:token@ part.
+// Redact everything between :// and the last @ before the host, so a
+// password with an unencoded @ is hidden in full.
 export function redactUrlCredentials(output: string): string {
-  return output.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@');
+  return output.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, '$1***@');
 }
 
 // Keep the end of swift's output: that is where SwiftPM prints the error.
@@ -115,7 +117,7 @@ function swiftOutputForMessage(output: string): string {
 
 export interface ComputeDepGraphOptions {
   // Remove the .build folder this run created, and put swift's output in the
-  // error message. Off by default.
+  // error message. On by default.
   buildCleanupEnabled?: boolean;
 }
 
@@ -125,7 +127,7 @@ export async function computeDepGraph(
   additionalArgs?: string[],
   options: ComputeDepGraphOptions = {},
 ): Promise<DepGraph> {
-  const { buildCleanupEnabled = false } = options;
+  const { buildCleanupEnabled = true } = options;
   const args = ['package'];
 
   if (additionalArgs) {
