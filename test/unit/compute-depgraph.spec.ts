@@ -9,12 +9,15 @@ import {
   dependenciesWithRegistryIdentity,
 } from '../fixtures/dependencies';
 import * as path from 'path';
+import * as fs from 'fs';
+import { SwiftError } from '../../lib/errors';
 
 jest.setTimeout(100000);
 jest.mock('../../lib/subprocess');
 jest.mock('fs');
 
 const mockedExecute = jest.mocked(execute);
+const mockedFs = jest.mocked(fs);
 mockedExecute.mockResolvedValue(JSON.stringify(dependencies));
 const SWIFT_DEFAULT_PARAMETERS_COUNT = 6;
 
@@ -163,5 +166,119 @@ describe('compute-depgraph', () => {
 
     const swiftArguments = mockedExecute.mock.calls[0][1];
     expect(swiftArguments.length).toEqual(SWIFT_DEFAULT_PARAMETERS_COUNT);
+  });
+});
+
+describe('.build folder cleanup', () => {
+  const root = path.join(__dirname, '../fixtures');
+  const targetFile = 'Package.swift';
+  const buildDir = path.join(root, '.build');
+
+  function buildDirDoesNotExistBeforeRun() {
+    mockedFs.lstatSync.mockImplementation(() => {
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    });
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedFs.lstatSync.mockReset();
+  });
+
+  it('removes a .build folder created by the run', async () => {
+    buildDirDoesNotExistBeforeRun();
+
+    await computeDepGraph(root, targetFile);
+
+    expect(mockedFs.lstatSync).toHaveBeenCalledWith(buildDir);
+    expect(mockedFs.rmSync).toHaveBeenCalledWith(buildDir, {
+      recursive: true,
+      force: true,
+    });
+  });
+
+  it('removes the .build folder next to a nested Package.swift', async () => {
+    buildDirDoesNotExistBeforeRun();
+
+    await computeDepGraph(root, path.join('sub', 'pkg', 'Package.swift'));
+
+    expect(mockedFs.rmSync).toHaveBeenCalledWith(
+      path.join(root, 'sub', 'pkg', '.build'),
+      { recursive: true, force: true },
+    );
+  });
+
+  it('keeps a .build folder that existed before the run', async () => {
+    mockedFs.lstatSync.mockReturnValue({} as fs.Stats);
+
+    await computeDepGraph(root, targetFile);
+
+    expect(mockedFs.lstatSync).toHaveBeenCalledWith(buildDir);
+    expect(mockedFs.rmSync).not.toHaveBeenCalled();
+  });
+
+  it('removes the .build folder when swift fails', async () => {
+    buildDirDoesNotExistBeforeRun();
+    mockedExecute.mockRejectedValueOnce('error: something went wrong');
+
+    await expect(computeDepGraph(root, targetFile)).rejects.toThrow(SwiftError);
+
+    expect(mockedFs.rmSync).toHaveBeenCalledWith(buildDir, {
+      recursive: true,
+      force: true,
+    });
+  });
+
+  it.each([
+    [['--scratch-path', '/tmp/scratch']],
+    [['--scratch-path=/tmp/scratch']],
+    [['--build-path', '/tmp/scratch']],
+    [['--build-path=/tmp/scratch']],
+  ])(
+    'leaves everything alone when the user passes %j',
+    async (additionalArgs) => {
+      buildDirDoesNotExistBeforeRun();
+
+      await computeDepGraph(root, targetFile, additionalArgs);
+
+      expect(mockedFs.rmSync).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('swift error output', () => {
+  const root = path.join(__dirname, '../fixtures');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("includes swift's output in the error message", async () => {
+    mockedExecute.mockRejectedValueOnce(
+      'Fetching https://github.com/apple/swift-nio.git\n' +
+        'error: No space left on device\n',
+    );
+
+    const err = await computeDepGraph(root, 'Package.swift').catch((e) => e);
+
+    expect(err).toBeInstanceOf(SwiftError);
+    expect(err.message).toBe(
+      'Unable to generate dependency tree: ' +
+        'Fetching https://github.com/apple/swift-nio.git\n' +
+        'error: No space left on device',
+    );
+  });
+
+  it('keeps only the end of long swift output', async () => {
+    const output = 'x'.repeat(5000) + 'error: No space left on device';
+    mockedExecute.mockRejectedValueOnce(output);
+
+    const err = await computeDepGraph(root, 'Package.swift').catch((e) => e);
+
+    expect(err.message).toMatch(
+      /^Unable to generate dependency tree: \.\.\.x+error: No space left on device$/,
+    );
+    expect(err.message.length).toBeLessThan(1100);
+    expect(err.stack).toBe(output);
   });
 });

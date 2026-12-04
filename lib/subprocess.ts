@@ -58,7 +58,9 @@ export function execute(
 
     proc.on('close', (code) => {
       if (code !== 0) {
-        return reject(stdout || stderr);
+        // Include stderr even when stdout is not empty: that is where swift
+        // reports why it failed (for example "No space left on device").
+        return reject([stdout, stderr].filter((out) => out.trim()).join('\n'));
       }
       resolve(stdout || stderr);
     });

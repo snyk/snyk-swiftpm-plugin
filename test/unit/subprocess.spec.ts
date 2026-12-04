@@ -26,3 +26,16 @@ describe('child process environment', () => {
     expect(child.HTTP_PROXY).toBe('http://corp:3128');
   });
 });
+
+describe('failing child process', () => {
+  it('rejects with stderr even when stdout is not empty', async () => {
+    const script =
+      "process.stdout.write('partial output\\n');" +
+      "process.stderr.write('error: No space left on device\\n');" +
+      'process.exit(1);';
+
+    await expect(execute('node', ['-e', script])).rejects.toBe(
+      'partial output\n\nerror: No space left on device\n',
+    );
+  });
+});
