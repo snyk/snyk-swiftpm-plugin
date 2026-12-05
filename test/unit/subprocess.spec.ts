@@ -26,3 +26,22 @@ describe('child process environment', () => {
     expect(child.HTTP_PROXY).toBe('http://corp:3128');
   });
 });
+
+describe('failing child process', () => {
+  const script =
+    "process.stdout.write('partial output\\n');" +
+    "process.stderr.write('error: No space left on device\\n');" +
+    'process.exit(1);';
+
+  it('rejects with stdout only by default', async () => {
+    await expect(execute('node', ['-e', script])).rejects.toBe(
+      'partial output\n',
+    );
+  });
+
+  it('rejects with stdout and stderr when asked to', async () => {
+    await expect(
+      execute('node', ['-e', script], { rejectWithAllOutput: true }),
+    ).rejects.toBe('partial output\nerror: No space left on device');
+  });
+});

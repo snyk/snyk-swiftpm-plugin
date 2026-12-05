@@ -4,6 +4,9 @@ import { cleanSnykEnv } from '@snyk/cli-interface';
 interface ProcessOptions {
   cwd?: string;
   env?: { [name: string]: string };
+  // On failure, reject with stdout and stderr together instead of whichever
+  // is not empty first.
+  rejectWithAllOutput?: boolean;
 }
 
 function makeSpawnOptions(options?: ProcessOptions) {
@@ -58,6 +61,16 @@ export function execute(
 
     proc.on('close', (code) => {
       if (code !== 0) {
+        if (options?.rejectWithAllOutput) {
+          // Keep stderr even when stdout is not empty: that is where swift
+          // reports why it failed (for example "No space left on device").
+          return reject(
+            [stdout, stderr]
+              .map((out) => out.trim())
+              .filter(Boolean)
+              .join('\n'),
+          );
+        }
         return reject(stdout || stderr);
       }
       resolve(stdout || stderr);
